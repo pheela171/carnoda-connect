@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0A1214">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="CarNoda">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="referrer" content="no-referrer">
+<title>CarNoda</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+  :root { color-scheme: dark; --bg:#0A1214; --panel:#12201F; --line:#22302f; --text:#F2F4F8; --muted:#9aa7ad; --accent:#2DD4BF; --onaccent:#062320; --bad:#ff8a80; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; background:var(--bg); color:var(--text); font: 17px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 520px; margin: 0 auto; padding: calc(env(safe-area-inset-top) + 20px) 20px calc(env(safe-area-inset-bottom) + 32px); }
+  header img { height: 30px; display:block; margin-bottom: 28px; }
+  h1 { font-size: 26px; line-height:1.2; margin: 0 0 10px; font-weight: 650; }
+  p { margin: 0 0 14px; color: var(--muted); }
+  .card { background: var(--panel); border-radius: 22px; padding: 20px; margin: 18px 0; }
+  .card h2 { font-size: 18px; margin: 0 0 12px; }
+  ol { margin: 0; padding-left: 22px; } li { margin: 0 0 10px; }
+  button { width:100%; min-height:60px; border:0; border-radius:30px; font: inherit; font-weight:600; cursor:pointer; }
+  .primary { background: var(--accent); color: var(--onaccent); }
+  .secondary { background: var(--line); color: var(--text); margin-top:10px; }
+  textarea { width:100%; min-height:84px; border-radius:16px; border:1px solid var(--line); background:var(--bg); color:var(--text); font:inherit; padding:12px 14px; margin: 4px 0 10px; resize: vertical; }
+  .status { min-height: 26px; margin: 12px 0 0; font-weight:600; text-align:center; }
+  .ok { color: var(--accent); } .err { color: var(--bad); }
+  .big { font-size: 64px; text-align:center; line-height:1; margin: 8px 0 14px; }
+  [hidden] { display:none !important; }
+  small { color: var(--muted); display:block; margin-top: 18px; }
+</style>
+</head>
+<body>
+<main>
+  <header><img src="logo-dark.svg" alt="CarNoda"></header>
+
+  <section id="nokey" hidden>
+    <h1 data-t="nokeyTitle"></h1>
+    <p data-t="nokeyBody"></p>
+  </section>
+
+  <section id="shared" hidden>
+    <div class="big" id="sharedIcon">…</div>
+    <h1 id="sharedTitle" style="text-align:center"></h1>
+    <p id="sharedBody" style="text-align:center"></p>
+    <button class="secondary" id="again" data-t="retry" hidden></button>
+  </section>
+
+  <section id="app" hidden>
+    <h1 data-t="title"></h1>
+    <p data-t="lead"></p>
+
+    <div class="card">
+      <h2 data-t="sendTitle"></h2>
+      <button class="primary" id="paste" data-t="pasteSend"></button>
+      <textarea id="text" data-tp="placeholder"></textarea>
+      <button class="secondary" id="send" data-t="send"></button>
+      <div class="status" id="status"></div>
+    </div>
+
+    <div class="card" id="setup">
+      <h2 data-t="setupTitle"></h2>
+      <ol id="steps"></ol>
+    </div>
+
+    <small data-t="privacy"></small>
+  </section>
+</main>
+
+<script>
+(() => {
+  // Запасные серверы ntfy: если сервер из QR-кода не отвечает с телефона, пробуем следующие.
+  // Лаунчер слушает канал на всех этих серверах.
+  const SERVERS = ["ntfy.sh", "ntfy.envs.net", "ntfy.adminforge.de"];
+  const KEY = "carnoda.link";
+
+  const ru = /^ru\b/i.test(navigator.language || "");
+  const ua = navigator.userAgent;
+  const ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+
+  const T = ru ? {
+    title: "Точки в CarNoda",
+    lead: "Поделитесь местом из карт, и CarNoda построит маршрут.",
+    sendTitle: "Отправить место",
+    pasteSend: "Вставить и отправить",
+    placeholder: "Ссылка на место, адрес или координаты",
+    send: "Отправить",
+    sending: "Отправляем…",
+    sent: "Отправлено в CarNoda",
+    sentBody: "Маршрут уже на экране в машине.",
+    failed: "Не получилось отправить. Проверьте интернет.",
+    empty: "Сначала скопируйте место в картах.",
+    clipboardDenied: "Нет доступа к буферу. Вставьте ссылку в поле ниже.",
+    retry: "Повторить",
+    setupTitle: "Чтобы было быстрее",
+    stepsIos: [
+      "Нажмите «Поделиться» внизу Safari и выберите «На экран „Домой“».",
+      "В картах нажмите «Поделиться», затем «Скопировать».",
+      "Откройте CarNoda с главного экрана и нажмите «Вставить и отправить».",
+    ],
+    stepsAndroid: [
+      "Откройте меню браузера (⋮) и нажмите «Установить приложение» или «Добавить на главный экран».",
+      "В картах нажмите «Поделиться» и выберите CarNoda.",
+      "Готово: точка сразу уходит в машину.",
+    ],
+    stepsInstalledAndroid: ["В картах нажмите «Поделиться» и выберите CarNoda. Точка сразу уйдёт в машину."],
+    stepsInstalledIos: ["В картах нажмите «Поделиться», затем «Скопировать». Вернитесь сюда и нажмите «Вставить и отправить»."],
+    privacy: "Места идут по закрытому каналу, который знают только этот телефон и ваша машина. Отключить телефон можно в настройках CarNoda.",
+    nokeyTitle: "Отсканируйте код в машине",
+    nokeyBody: "В CarNoda откройте меню, «Подключить телефон», и наведите камеру телефона на QR-код.",
+  } : {
+    title: "Places to CarNoda",
+    lead: "Share a place from maps, and CarNoda builds the route.",
+    sendTitle: "Send a place",
+    pasteSend: "Paste and send",
+    placeholder: "Place link, address or coordinates",
+    send: "Send",
+    sending: "Sending…",
+    sent: "Sent to CarNoda",
+    sentBody: "The route is on the screen in your car.",
+    failed: "Couldn't send. Check your internet connection.",
+    empty: "Copy a place in your maps app first.",
+    clipboardDenied: "No access to the clipboard. Paste the link below.",
+    retry: "Try again",
+    setupTitle: "Make it faster",
+    stepsIos: [
+      "Tap Share at the bottom of Safari and choose Add to Home Screen.",
+      "In maps, tap Share, then Copy.",
+      "Open CarNoda from your home screen and tap Paste and send.",
+    ],
+    stepsAndroid: [
+      "Open the browser menu (⋮) and tap Install app or Add to Home screen.",
+      "In maps, tap Share and choose CarNoda.",
+      "Done: the place goes straight to your car.",
+    ],
+    stepsInstalledAndroid: ["In maps, tap Share and choose CarNoda. The place goes straight to your car."],
+    stepsInstalledIos: ["In maps, tap Share, then Copy. Come back here and tap Paste and send."],
+    privacy: "Places travel through a private channel that only this phone and your car know. You can disconnect the phone in CarNoda settings.",
+    nokeyTitle: "Scan the code in your car",
+    nokeyBody: "In CarNoda, open the menu, tap Connect phone, and point your phone camera at the QR code.",
+  };
+
+  document.documentElement.lang = ru ? "ru" : "en";
+  document.querySelectorAll("[data-t]").forEach(el => { el.textContent = T[el.dataset.t]; });
+  document.querySelectorAll("[data-tp]").forEach(el => { el.setAttribute(el.dataset.tp, T[el.dataset.tp]); });
+  const $ = id => document.getElementById(id);
+
+  // Канал из QR-кода (#s=сервер&t=канал) запоминаем: дальше страница открывается без кода.
+  function readLink() {
+    const h = new URLSearchParams(location.hash.slice(1));
+    const s = h.get("s"), t = h.get("t");
+    if (s && t && /^[\w.-]+$/.test(s) && /^cnd_[a-z0-9]{8,}$/.test(t)) {
+      const link = { s, t };
+      const prev = JSON.parse(localStorage.getItem(KEY) || "null");
+      localStorage.setItem(KEY, JSON.stringify(link));
+      return { link, fresh: !prev || prev.t !== t };
+    }
+    return { link: JSON.parse(localStorage.getItem(KEY) || "null"), fresh: false };
+  }
+
+  async function post(link, body, title) {
+    const order = [link.s, ...SERVERS.filter(s => s !== link.s)];
+    for (const server of order) {
+      try {
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), 8000);
+        const r = await fetch(`https://${server}/${link.t}`, {
+          method: "POST", body, headers: { "Title": title }, signal: ctl.signal,
+        });
+        clearTimeout(timer);
+        if (r.ok) {
+          if (server !== link.s) localStorage.setItem(KEY, JSON.stringify({ s: server, t: link.t }));
+          return true;
+        }
+      } catch (e) { /* следующий сервер */ }
+    }
+    return false;
+  }
+
+  const { link, fresh } = readLink();
+  if (!link) { $("nokey").hidden = false; return; }
+
+  // Android: манифест с share_target, чтобы после установки CarNoda была в меню «Поделиться».
+  // На iPhone его не подключаем: без манифеста ярлык на экране «Домой» сохранит адрес с каналом.
+  if (!ios) {
+    const m = document.createElement("link");
+    m.rel = "manifest"; m.href = "manifest.webmanifest";
+    document.head.appendChild(m);
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+  }
+
+  if (fresh) post(link, "carnoda:hello", ios ? "iPhone" : "Android");
+
+  // Пришли из «Поделиться» (share_target): отправляем сразу.
+  const q = new URLSearchParams(location.search);
+  const shared = ["title", "text", "url"].map(k => q.get(k)).filter(Boolean).join("\n").trim();
+  if (shared) {
+    $("shared").hidden = false;
+    $("sharedTitle").textContent = T.sending;
+    const go = async () => {
+      $("again").hidden = true;
+      const ok = await post(link, shared, "CarNoda");
+      $("sharedIcon").textContent = ok ? "✓" : "!";
+      $("sharedIcon").className = "big " + (ok ? "ok" : "err");
+      $("sharedTitle").textContent = ok ? T.sent : T.failed;
+      $("sharedBody").textContent = ok ? T.sentBody : "";
+      $("again").hidden = ok;
+    };
+    $("again").onclick = go;
+    go();
+    return;
+  }
+
+  $("app").hidden = false;
+  const steps = standalone ? (ios ? T.stepsInstalledIos : T.stepsInstalledAndroid) : (ios ? T.stepsIos : T.stepsAndroid);
+  steps.forEach(s => { const li = document.createElement("li"); li.textContent = s; $("steps").appendChild(li); });
+
+  const status = (text, cls) => { $("status").textContent = text; $("status").className = "status " + (cls || ""); };
+  async function send(text) {
+    text = (text || "").trim();
+    if (!text) { status(T.empty, "err"); return; }
+    status(T.sending);
+    const ok = await post(link, text, "CarNoda");
+    status(ok ? "✓ " + T.sent : T.failed, ok ? "ok" : "err");
+    if (ok) $("text").value = "";
+  }
+  $("send").onclick = () => send($("text").value);
+  $("paste").onclick = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      $("text").value = text;
+      send(text);
+    } catch (e) {
+      status(T.clipboardDenied, "err");
+      $("text").focus();
+    }
+  };
+})();
+</script>
+</body>
+</html>
